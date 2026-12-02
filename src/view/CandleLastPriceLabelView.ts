@@ -14,7 +14,7 @@
 
 import { isValid } from '../common/utils/typeChecks'
 import { calcTextWidth } from '../common/utils/canvas'
-import type { TextStyle } from '../common/Styles'
+import type { TextStyle, CandleLastPriceMarkStyle } from '../common/Styles'
 import { SymbolDefaultPrecisionConstants } from '../common/SymbolInfo'
 
 import View from './View'
@@ -47,14 +47,7 @@ export default class CandleLastPriceLabelView extends View {
         const { close, open } = data
         const comparePrice = lastPriceMarkStyles.compareRule === 'current_open' ? open : (dataList[dataList.length - 2]?.close ?? close)
         const priceY = yAxis.convertToNicePixel(close)
-        let backgroundColor = ''
-        if (close > comparePrice) {
-          backgroundColor = lastPriceMarkStyles.upColor
-        } else if (close < comparePrice) {
-          backgroundColor = lastPriceMarkStyles.downColor
-        } else {
-          backgroundColor = lastPriceMarkStyles.noChangeColor
-        }
+        const backgroundColor = lastPriceLabelColor(lastPriceMarkStyles, close, comparePrice)
         let x = 0
         let textAlgin: CanvasTextAlign = 'left'
         if (yAxis.isFromZero()) {
@@ -113,7 +106,7 @@ export default class CandleLastPriceLabelView extends View {
               align: textAlgin,
               baseline: 'middle'
             },
-            styles: { ...style, backgroundColor }
+            styles: { ...style, color: lastPriceRowTextColor(style.color, lastPriceMarkTextStyles.color), backgroundColor }
           })
         })
         textFigures.forEach(figure => {
@@ -123,4 +116,26 @@ export default class CandleLastPriceLabelView extends View {
       }
     }
   }
+}
+
+/**
+ * The last-price label's background: its own colour for the direction if one
+ * is set, else the line's. Styles saved before the label had its own colours
+ * lack the keys.
+ */
+export function lastPriceLabelColor (
+  styles: Pick<CandleLastPriceMarkStyle, 'upColor' | 'downColor' | 'noChangeColor'> & Partial<Pick<CandleLastPriceMarkStyle, 'labelUpColor' | 'labelDownColor' | 'labelNoChangeColor'>>,
+  close: number,
+  comparePrice: number
+): string {
+  const own = (label: string | undefined, line: string): string => (label != null && label !== '' ? label : line)
+  if (close > comparePrice) return own(styles.labelUpColor, styles.upColor)
+  if (close < comparePrice) return own(styles.labelDownColor, styles.downColor)
+  return own(styles.labelNoChangeColor, styles.noChangeColor)
+}
+
+/** A row under the label (the countdown) left on `auto` takes the price
+ *  label's text colour, so one setting colours both. */
+export function lastPriceRowTextColor (rowColor: string, labelTextColor: string): string {
+  return rowColor === 'auto' ? labelTextColor : rowColor
 }

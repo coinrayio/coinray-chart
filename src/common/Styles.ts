@@ -280,6 +280,14 @@ export interface CandleLastPriceMarkStyle extends ChangeColor {
   compareRule: CandleColorCompareRule
   line: CandleLastPriceMarkLineStyle
   text: LastValueMarkTextStyle
+  /**
+   * The price label's own background colours, by direction. Empty, the label
+   * takes the line's (`upColor` / `downColor` / `noChangeColor`). The rows
+   * under it (the countdown) take the same background.
+   */
+  labelUpColor: string
+  labelDownColor: string
+  labelNoChangeColor: string
   /** Symbol ticker at the last close. */
   nameLabel: NameLabelStyle
   extendTexts: CandleLastPriceMarkExtendTextStyle[]
@@ -658,6 +666,9 @@ function getDefaultCandleStyle (): CandleStyle {
         upColor: Color.GREEN,
         downColor: Color.RED,
         noChangeColor: Color.GREY,
+        labelUpColor: '',
+        labelDownColor: '',
+        labelNoChangeColor: '',
         line: {
           show: true,
           style: 'dashed',
