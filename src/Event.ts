@@ -32,6 +32,7 @@ import type DrawPane from './pane/DrawPane'
 import { PaneIdConstants } from './pane/types'
 import type Widget from './widget/Widget'
 import { WidgetNameConstants, REAL_SEPARATOR_HEIGHT, TOUCH_SEPARATOR_HEIGHT } from './widget/types'
+import { touchDrawAnchor } from './common/touchDrawAnchor'
 
 interface EventTriggerWidgetInfo {
   pane: Nullable<Pane>
@@ -105,8 +106,12 @@ export default class Event implements EventHandler {
   // Whether the last press anywhere on the page was a finger — the drawing
   // tool is picked outside the chart, so the chart's own events can't say.
   private _lastInputTouch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+  // Whether that press was a pen (S Pen, a laptop stylus). A pen reaches the
+  // chart as touch events too, but places points where it lands (touchDrawAnchor).
+  private _lastInputPen = false
   private readonly _onDocumentPointerDown = (e: PointerEvent): void => {
     this._lastInputTouch = e.pointerType === 'touch'
+    this._lastInputPen = e.pointerType === 'pen'
   }
 
   constructor (container: HTMLElement, chart: Chart) {
@@ -706,6 +711,11 @@ export default class Event implements EventHandler {
               this._flingScrollRequestId = null
             }
             const point = this._ensureTouchDrawPoint()
+            if (this._lastInputPen && pane?.getId() === point.paneId) {
+              const at = touchDrawAnchor(true, point, event, widget.getBounding())
+              point.x = at.x
+              point.y = at.y
+            }
             this._touchDraw = { fingerX: e.x, fingerY: e.y, fromX: point.x, fromY: point.y }
             if (!this._touchDrawSession) {
               this._touchDrawSession = true
