@@ -130,6 +130,15 @@ export function lastPriceTagBox (yAxis: YAxisImp, chartStore: ChartStore): Nulla
 }
 
 export default class OverlayYAxisView<C extends Axis = YAxis> extends OverlayView<C> {
+  /**
+   * Only the pane's own overlays: one that just runs through it from another
+   * pane (`spansPanes`) has no price on this scale to label.
+   */
+  protected override getCompleteOverlays (): OverlayImp[] {
+    const pane = this.getWidget().getPane()
+    return pane.getChart().getChartStore().getOverlaysByPaneId(pane.getId())
+  }
+
   /** Vertical shift per `overlayId:figureIndex:attrIndex`, from the last layout. */
   private _tagShifts = new Map<string, number>()
   private _inDefaultFigures = false

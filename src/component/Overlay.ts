@@ -122,6 +122,12 @@ export interface OverlayCreateFiguresCallbackParams<E> {
   bounding: Bounding
   xAxis: Nullable<XAxis>
   yAxis: Nullable<YAxis>
+  /**
+   * The pane being drawn. It differs from `overlay.paneId` when the overlay
+   * spans panes (`spansPanes`) and this is another pane it runs through:
+   * draw only what belongs there (a vertical line's line, not its text).
+   */
+  paneId?: string
 }
 
 export interface OverlayEvent<E> extends Partial<MouseTouchEvent> {
@@ -307,6 +313,16 @@ export interface Overlay<E = unknown> extends OverlayEventCollection<E> {
   completeDrawing: Nullable<(params: { overlay: Overlay<E>, chart: Chart }) => void>
 
   /**
+   * Template-owned: true when the overlay also runs through every other pane
+   * (TradingView's vertical line, drawn on the price pane, crosses each
+   * indicator pane below it). Every pane then paints it and hit-tests it, so
+   * it can be picked, dragged and deleted from any of them. In a pane other
+   * than its own only its x means anything: no handles are drawn there, and
+   * a point taken there keeps the overlay's own value.
+   */
+  spansPanes: Nullable<(overlay: Overlay<E>) => boolean>
+
+  /**
    * Drag handles beyond the one per point, for handles TradingView shows at
    * places no point sits: a rectangle's other corners and edge midpoints, a
    * channel's far ends. Returned in pane pixels from the points' pixels;
@@ -362,8 +378,8 @@ export interface OverlayExtraHandle {
   movesDrawing?: boolean
 }
 
-export type OverlayCreate<E = unknown> = ExcludePickPartial<Omit<Overlay<E>, 'currentStep' | 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing' | 'completeDrawing' | 'createExtraHandles' | 'moveExtraHandle' | 'handleCursor'>, 'name'>
-export type OverlayOverride<E = unknown> = Partial<Omit<Overlay<E>, 'currentStep' | 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing' | 'completeDrawing' | 'createExtraHandles' | 'moveExtraHandle' | 'handleCursor'>>
+export type OverlayCreate<E = unknown> = ExcludePickPartial<Omit<Overlay<E>, 'currentStep' | 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing' | 'completeDrawing' | 'createExtraHandles' | 'moveExtraHandle' | 'handleCursor' | 'spansPanes'>, 'name'>
+export type OverlayOverride<E = unknown> = Partial<Omit<Overlay<E>, 'currentStep' | 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing' | 'completeDrawing' | 'createExtraHandles' | 'moveExtraHandle' | 'handleCursor' | 'spansPanes'>>
 
 export type OverlayFilter<E = unknown> = Partial<Pick<Overlay<E>, 'id' | 'groupId' | 'name' | 'paneId'>>
 
@@ -433,6 +449,7 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
   createExtraHandles: Overlay<E>['createExtraHandles'] = null
   moveExtraHandle: Overlay<E>['moveExtraHandle'] = null
   handleCursor: Overlay<E>['handleCursor'] = null
+  spansPanes: Overlay<E>['spansPanes'] = null
   editTextOnCreate = false
   onDrawStart: Nullable<OverlayEventCallback<E>> = null
   onDrawing: Nullable<OverlayEventCallback<E>> = null

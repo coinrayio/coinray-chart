@@ -241,6 +241,11 @@ export interface Store {
   getShowSeconds: () => boolean
 }
 
+/** Whether `overlay` runs through every pane (`Overlay.spansPanes`). */
+export function overlaySpansPanes (overlay: OverlayImp): boolean {
+  return overlay.spansPanes?.(overlay) === true
+}
+
 export default class StoreImp implements Store {
   /**
    * Internal chart
@@ -2249,6 +2254,36 @@ export default class StoreImp implements Store {
     return overlays
   }
 
+  /**
+   * The overlays outside `paneId` that run through every pane (`spansPanes`):
+   * what that pane paints and hit-tests beside its own.
+   */
+  getSpanningOverlays (exceptPaneId: string): OverlayImp[] {
+    const out: OverlayImp[] = []
+    this._overlays.forEach((paneOverlays, paneId) => {
+      if (paneId === exceptPaneId) return
+      for (const overlay of paneOverlays) {
+        if (overlaySpansPanes(overlay)) out.push(overlay)
+      }
+    })
+    return out
+  }
+
+  /**
+   * Repaint the overlays of `paneIds` after `overlays` changed there: every
+   * pane when one of them spans panes, since each pane draws it.
+   */
+  private _repaintOverlayPanes (paneIds: string[], overlays: OverlayImp[]): void {
+    if (overlays.some(overlaySpansPanes)) {
+      this._chart.updatePane(UpdateLevel.Overlay)
+      return
+    }
+    paneIds.forEach(paneId => {
+      this._chart.updatePane(UpdateLevel.Overlay, paneId)
+    })
+    this._chart.updatePane(UpdateLevel.Overlay, PaneIdConstants.X_AXIS)
+  }
+
   getOverlaysByPaneId (paneId?: string): OverlayImp[] {
     if (!isString(paneId)) {
       let overlays: OverlayImp[] = []
@@ -2299,6 +2334,9 @@ export default class StoreImp implements Store {
         const id = create.id ?? createId(OVERLAY_ID_PREFIX)
         const overlay = new OverlayClazz()
         const paneId = create.paneId ?? PaneIdConstants.CANDLE
+        // The overlay knows the pane it is filed under: override, remove and
+        // the panes it runs through (`spansPanes`) all go by `overlay.paneId`.
+        create.paneId = paneId
         create.id = id
         create.groupId ??= id
         const zLevel = this.getOverlaysByPaneId(paneId).length
@@ -2328,9 +2366,9 @@ export default class StoreImp implements Store {
       // would be a no-op that still costs an O(n log n) pass
       updatePaneIds.forEach(paneId => {
         this._sortOverlays(paneId)
-        this._chart.updatePane(UpdateLevel.Overlay, paneId)
       })
-      this._chart.updatePane(UpdateLevel.Overlay, PaneIdConstants.X_AXIS)
+      const added = ids.filter(isString).flatMap(id => this.getOverlaysByFilter({ id }))
+      this._repaintOverlayPanes(updatePaneIds, added)
     }
     return ids
   }
@@ -2374,6 +2412,9 @@ export default class StoreImp implements Store {
     let sortFlag = false
     const updatePaneIds: string[] = []
     const filterOverlays = this.getOverlaysByFilter(override)
+    // One that stops spanning panes here (Extend switched off) still has to
+    // come off the panes it ran through.
+    const spannedBefore = filterOverlays.some(overlaySpansPanes)
     filterOverlays.forEach(overlay => {
       overlay.override(override)
       const { sort, draw } = overlay.shouldUpdate()
@@ -2392,10 +2433,8 @@ export default class StoreImp implements Store {
       this._sortOverlays()
     }
     if (updatePaneIds.length > 0) {
-      updatePaneIds.forEach(paneId => {
-        this._chart.updatePane(UpdateLevel.Overlay, paneId)
-      })
-      this._chart.updatePane(UpdateLevel.Overlay, PaneIdConstants.X_AXIS)
+      if (spannedBefore) this._chart.updatePane(UpdateLevel.Overlay)
+      else this._repaintOverlayPanes(updatePaneIds, filterOverlays)
       return true
     }
     return false
@@ -2490,10 +2529,9 @@ export default class StoreImp implements Store {
       this.executeAction('onSelectedOverlaysChange', this.getSelectedOverlayIds())
     }
     if (updatePaneIds.length > 0) {
-      updatePaneIds.forEach(paneId => {
-        this._chart.updatePane(UpdateLevel.Overlay, paneId)
-      })
-      this._chart.updatePane(UpdateLevel.Overlay, PaneIdConstants.X_AXIS)
+      // Still readable after removal: a removed overlay that spanned panes
+      // leaves a line to clear in each of them.
+      this._repaintOverlayPanes(updatePaneIds, filterOverlays)
       return true
     }
     return false
@@ -2573,11 +2611,8 @@ export default class StoreImp implements Store {
         if (isValid(infoOverlay)) {
           processOnSelectedEvent(infoOverlay, info.figure)
         }
-        this._chart.updatePane(UpdateLevel.Overlay, info.paneId)
-        if (paneId !== info.paneId) {
-          this._chart.updatePane(UpdateLevel.Overlay, paneId)
-        }
-        this._chart.updatePane(UpdateLevel.Overlay, PaneIdConstants.X_AXIS)
+        const changed = [overlay, infoOverlay].filter(isValid)
+        this._repaintOverlayPanes(paneId !== info.paneId ? [info.paneId, paneId] : [info.paneId], changed)
       }
     }
   }

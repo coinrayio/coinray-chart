@@ -1285,6 +1285,11 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         }
       }
       point.value = value
+      // An overlay only running through this pane (`spansPanes`) keeps its own
+      // value: this pane's scale is another quantity altogether, so a drag
+      // here moves it in time only.
+      const own = (o as OverlayImp).points[0]?.value
+      if (this.isForeign(o) && !(o as OverlayImp).isDrawing() && isNumber(own)) point.value = own
     }
     if (coordinate !== event) this._alignToAnchor(o, o.currentStep - 1, coordinate, point)
     return point
@@ -1722,10 +1727,22 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
     })
   }
 
+  /**
+   * What this pane paints and hit-tests: its own overlays, after the ones from
+   * other panes that run through it (`spansPanes`, a vertical line drawn on
+   * the price pane), so its own stay on top.
+   */
   protected getCompleteOverlays (): OverlayImp[] {
     const pane = this.getWidget().getPane()
     const store = pane.getChart().getChartStore()
-    return store.getOverlaysByPaneId(pane.getId())
+    const own = store.getOverlaysByPaneId(pane.getId())
+    const foreign = store.getSpanningOverlays(pane.getId())
+    return foreign.length === 0 ? own : [...foreign, ...own]
+  }
+
+  /** `overlay` belongs to another pane and only runs through this one. */
+  protected isForeign (overlay: Overlay): boolean {
+    return overlay.paneId !== this.getWidget().getPane().getId()
   }
 
   protected getProgressOverlay (): Nullable<OverlayImp> {
@@ -1747,7 +1764,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
     const yAxis = pane.getAxisComponent() as unknown as Nullable<YAxis>
     const xAxis = chart.getXAxisPane().getAxisComponent()
     const bounding = widget.getBounding()
-    return o.createPointFigures?.({ chart, overlay: o, coordinates, bounding, xAxis, yAxis }) ?? []
+    return o.createPointFigures?.({ chart, overlay: o, coordinates, bounding, xAxis, yAxis, paneId: pane.getId() }) ?? []
   }
 
   protected drawDefaultFigures (
@@ -1755,7 +1772,8 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
     overlay: OverlayImp,
     coordinates: Coordinate[]
   ): void {
-    const need = overlay.needDefaultPointFigure
+    // A handle sits at the point's price, which this pane's scale can't place.
+    const need = this.isForeign(overlay) ? false : overlay.needDefaultPointFigure
     // Whitelist when supplied (number[]): only render default handles
     // for the listed point indices. Otherwise truthy renders all,
     // falsy renders none — preserving prior boolean behaviour.

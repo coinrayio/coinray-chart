@@ -21,6 +21,14 @@ import { TV_BLUE, lineAroundText, tvDashedValue, verticalLineText } from './tvLi
 import { HORIZONTAL_DEFAULT_WIDTH } from './horizontalRayLine'
 import { timeAxisLabel } from './crossLine'
 
+/**
+ * TradingView's "Extend": the line runs through every indicator pane, on by
+ * default, so lines saved before the option existed run through them too.
+ * `extendData.extendLine === false` keeps it to its own pane.
+ */
+export const verticalLineSpansPanes = (overlay: { extendData?: unknown }): boolean =>
+  (overlay.extendData as { extendLine?: boolean } | null | undefined)?.extendLine !== false
+
 const verticalStraightLine = (): ProOverlayTemplate => {
   const properties = new Map<string, DeepPartial<OverlayProperties>>()
 
@@ -66,8 +74,18 @@ const verticalStraightLine = (): ProOverlayTemplate => {
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: true,
     needDefaultYAxisFigure: true,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    spansPanes: verticalLineSpansPanes,
+    createPointFigures: ({ coordinates, bounding, overlay, paneId }) => {
       const id = overlay.id
+      // Another pane it runs through: the line only. Its text, and the gap the
+      // line leaves around it, belong to the pane it was drawn on.
+      if (paneId !== undefined && paneId !== overlay.paneId) {
+        return [{
+          type: 'line',
+          attrs: { coordinates: [{ x: coordinates[0].x, y: 0 }, { x: coordinates[0].x, y: bounding.height }] },
+          styles: lineStyle(id)
+        }]
+      }
       const props = properties.get(id) ?? {}
       const text = props.text ?? DEFAULT_OVERLAY_PROPERTIES.text
       const figures: Array<{ type: string; attrs: unknown; styles?: unknown }> = [
