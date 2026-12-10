@@ -408,7 +408,11 @@ export default class ChartImp implements Chart {
         this._chartContainer.appendChild(pane.getContainer())
       })
     }
-    if (measureHeight) {
+    // A chart in a hidden container (`display: none` on an inactive tab) is 0px
+    // high. Fitting the panes to that overwrote every indicator pane's height
+    // with 0, the only place it is kept, so they stayed gone once the chart was
+    // shown again. Its resize on showing measures them.
+    if (measureHeight && this._chartBounding.height > 0) {
       const totalHeight = this._chartBounding.height
       const separatorSize = this.getStyles().separator.size
       const xAxisHeight = this._xAxisPane.getAxisComponent().getAutoSize()
