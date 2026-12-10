@@ -83,6 +83,8 @@ function setup (): { store: StoreImp, view: OverlayView, a: OverlayImp, b: Overl
     getRange: p => { p.callback([]) }
   }
   store.setDataLoader(loader)
+  // A fixed scroll position: the clicks below are at fixed pixels.
+  store.setLastBarRightSideDiffBarCount(-2)
   store.setTotalBarSpace(400)
   const axis = { convertFromPixel: (v: number) => v, convertToPixel: (v: number) => v }
   const chart = {

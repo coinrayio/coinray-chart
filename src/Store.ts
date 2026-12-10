@@ -1117,14 +1117,18 @@ export default class StoreImp implements Store {
     leftMinVisibleBarCount = Math.max(0, leftMinVisibleBarCount)
     rightMinVisibleBarCount = Math.max(0, rightMinVisibleBarCount)
 
-    const maxRightOffsetBarCount = visibleBarCount - Math.min(leftMinVisibleBarCount, totalBarCount)
-    if (this._lastBarRightSideDiffBarCount > maxRightOffsetBarCount) {
-      this._lastBarRightSideDiffBarCount = maxRightOffsetBarCount
-    }
+    // Nothing to fit the scroll position to before the chart has a width, as
+    // when its data loads while its container is hidden.
+    if (this._totalBarSpace > 0) {
+      const maxRightOffsetBarCount = visibleBarCount - Math.min(leftMinVisibleBarCount, totalBarCount)
+      if (this._lastBarRightSideDiffBarCount > maxRightOffsetBarCount) {
+        this._lastBarRightSideDiffBarCount = maxRightOffsetBarCount
+      }
 
-    const minRightOffsetBarCount = -totalBarCount + Math.min(rightMinVisibleBarCount, totalBarCount)
-    if (this._lastBarRightSideDiffBarCount < minRightOffsetBarCount) {
-      this._lastBarRightSideDiffBarCount = minRightOffsetBarCount
+      const minRightOffsetBarCount = -totalBarCount + Math.min(rightMinVisibleBarCount, totalBarCount)
+      if (this._lastBarRightSideDiffBarCount < minRightOffsetBarCount) {
+        this._lastBarRightSideDiffBarCount = minRightOffsetBarCount
+      }
     }
 
     let to = Math.round(this._lastBarRightSideDiffBarCount + totalBarCount + 0.5)
@@ -1320,6 +1324,10 @@ export default class StoreImp implements Store {
   }
 
   setTotalBarSpace (totalSpace: number): void {
+    // A chart in a hidden container (`display: none` on an inactive tab) has no
+    // room for bars: 0 less the price axis. Keep the last real width, so the
+    // scroll position is still there when the chart is shown again.
+    if (totalSpace <= 0) return
     if (this._totalBarSpace !== totalSpace) {
       this._totalBarSpace = totalSpace
       this._adjustVisibleRange()
