@@ -99,9 +99,10 @@ export default class Event implements EventHandler {
   // progress: where the finger and the crosshair were when it began.
   private _touchDrawPoint: Nullable<{ paneId: string, x: number, y: number }> = null
   private _touchDraw: Nullable<{ fingerX: number, fingerY: number, fromX: number, fromY: number }> = null
-  // A drawing being placed by touch, and whether the crosshair has moved since
-  // the last tap — what the host's step guide reads ("Move…" / "Tap…").
-  private _touchDrawSession = false
+  // The drawing being placed by touch, and whether the crosshair has moved since
+  // the last tap: what the host's step guide reads ("Move…" / "Tap…"). Null when
+  // there is none, or the mouse has taken over.
+  private _touchDrawId: Nullable<string> = null
   private _touchDrawMoved = false
   // Whether the last press anywhere on the page was a finger — the drawing
   // tool is picked outside the chart, so the chart's own events can't say.
@@ -127,14 +128,17 @@ export default class Event implements EventHandler {
 
   /** Called by the chart after `createOverlay`: a tool picked by touch shows its crosshair straight away. */
   overlayCreated (): void {
-    if (!this._lastInputTouch || !this._isTouchDrawing()) return
+    if (!this._lastInputTouch || !this._isTouchDrawing()) {
+      // It may have replaced the drawing that was being placed by touch.
+      if (this._touchDrawId !== null && !this._isTouchDrawSession()) this._endTouchDrawSession()
+      return
+    }
     // TradingView starts from the crosshair already on the chart, if there is one.
     const crosshair = this._chart.getChartStore().getCrosshair()
     if (isString(crosshair.paneId) && isNumber(crosshair.x) && isNumber(crosshair.y)) {
       this._touchDrawPoint = { paneId: crosshair.paneId, x: crosshair.x, y: crosshair.y }
     }
-    this._touchDrawSession = true
-    this._touchDrawMoved = false
+    this._startTouchDrawSession()
     this._showTouchDrawPoint(this._ensureTouchDrawPoint())
     this._emitTouchDrawing()
     this._chart.updatePane(UpdateLevel.Overlay)
@@ -149,9 +153,8 @@ export default class Event implements EventHandler {
   private _emitTouchDrawing (): void {
     const chartStore = this._chart.getChartStore()
     const info = chartStore.getProgressOverlayInfo()
-    if (!this._touchDrawSession || info === null || !this._isTouchDrawing()) {
-      this._touchDrawSession = false
-      chartStore.executeAction('onTouchDrawingChange', null)
+    if (info === null || !this._isTouchDrawSession()) {
+      this._endTouchDrawSession()
       return
     }
     const { overlay } = info
@@ -163,9 +166,25 @@ export default class Event implements EventHandler {
     })
   }
 
+  private _startTouchDrawSession (): void {
+    this._touchDrawId = this._chart.getChartStore().getProgressOverlayInfo()?.overlay.id ?? null
+    this._touchDrawMoved = false
+  }
+
+  /** Touch is no longer placing a drawing: the step guide goes. */
+  private _endTouchDrawSession (): void {
+    this._touchDrawId = null
+    this._chart.getChartStore().executeAction('onTouchDrawingChange', null)
+  }
+
+  /** The drawing placed by touch is still the one in progress. */
+  private _isTouchDrawSession (): boolean {
+    return this._isTouchDrawing() && this._chart.getChartStore().getProgressOverlayInfo()?.overlay.id === this._touchDrawId
+  }
+
   /** The drawing in progress was removed (cancelled): its touch crosshair and step guide go too. */
   progressOverlayRemoved (): void {
-    if (!this._touchDrawSession) return
+    if (this._touchDrawId === null) return
     this._touchCoordinate = null
     this._touchDraw = null
     this._chart.getChartStore().setCrosshair(undefined, { notInvalidate: true })
@@ -211,9 +230,9 @@ export default class Event implements EventHandler {
   private _placeTouchDrawPoint (name: 'mouseClickEvent' | 'mouseDoubleClickEvent', base: MouseTouchEvent): void {
     const point = this._ensureTouchDrawPoint()
     this._chart.getDrawPaneById(point.paneId)?.getMainWidget().dispatchEvent(name, this._touchDrawEvent(point, base))
-    this._touchDrawMoved = false
     if (this._isTouchDrawing()) {
       // Next point, or a new drawing when the host keeps the tool armed.
+      this._startTouchDrawSession()
       this._showTouchDrawPoint(this._ensureTouchDrawPoint(), base)
     } else {
       this._touchCoordinate = null
@@ -303,6 +322,12 @@ export default class Event implements EventHandler {
           return widget.dispatchEvent('mouseDownEvent', event)
         }
         case WidgetNameConstants.MAIN: {
+          // The mouse takes over a drawing started by touch. A pen on a Windows
+          // laptop is a mouse here, so a finger and a pen mix in one drawing.
+          if (this._touchDrawId !== null) {
+            this._touchCoordinate = null
+            this._endTouchDrawSession()
+          }
           // Shift+press starts the quick measure, before any overlay can take
           // the press: starting on a line at the current price used to grab
           // the line, and on empty space the press panned. Taking it on the
@@ -717,8 +742,8 @@ export default class Event implements EventHandler {
               point.y = at.y
             }
             this._touchDraw = { fingerX: e.x, fingerY: e.y, fromX: point.x, fromY: point.y }
-            if (!this._touchDrawSession) {
-              this._touchDrawSession = true
+            if (!this._isTouchDrawSession()) {
+              this._startTouchDrawSession()
               this._emitTouchDrawing()
             }
             this._showTouchDrawPoint(point, event)
@@ -1045,10 +1070,11 @@ export default class Event implements EventHandler {
             this._chart.removeOverlay({ id: overlay.id })
           }
           this._measureDismiss = () => {
-            this._container.removeEventListener('mousedown', dismiss, true)
+            this._container.removeEventListener('pointerdown', dismiss, true)
             this._measureDismiss = null
           }
-          this._container.addEventListener('mousedown', dismiss, true)
+          // Not `mousedown`: a tap never sends one (its mouse events are prevented).
+          this._container.addEventListener('pointerdown', dismiss, true)
         }, 0)
       }
     })

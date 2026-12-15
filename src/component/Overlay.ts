@@ -309,6 +309,10 @@ export interface Overlay<E = unknown> extends OverlayEventCollection<E> {
    * template that must finish its own geometry (a one-click tool that derives
    * further anchors, e.g. a position's stop, target and right edge) does it
    * here, where the chart is available for pixel ↔ point conversion.
+   *
+   * It can also refuse the points by calling `restartDrawing` on the overlay:
+   * the drawing is then not filed, `onDrawEnd` doesn't run, and the tool waits
+   * for its first point again.
    */
   completeDrawing: Nullable<(params: { overlay: Overlay<E>, chart: Chart }) => void>
 
@@ -575,6 +579,12 @@ export default class OverlayImp<E = unknown> implements Overlay<E> {
 
   forceComplete (): void {
     this.currentStep = OVERLAY_DRAW_STEP_FINISHED
+  }
+
+  /** Back to waiting for the first point. */
+  restartDrawing (): void {
+    this.points = []
+    this.currentStep = OVERLAY_DRAW_STEP_START
   }
 
   isDrawing (): boolean {

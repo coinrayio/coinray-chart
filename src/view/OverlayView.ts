@@ -147,15 +147,21 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
     const paneId = pane.getId()
     const chart = pane.getChart()
     const chartStore = chart.getChartStore()
+    /** File a drawing whose last point is placed, unless its `completeDrawing` sent it back to its first point. */
+    const finishDrawing = (overlay: OverlayImp, event: MouseTouchEvent): boolean => {
+      if (overlay.isDrawing()) return false
+      overlay.completeDrawing?.({ chart, overlay })
+      if (overlay.isDrawing()) return false
+      chartStore.progressOverlayComplete()
+      overlay.onDrawEnd?.({ chart, overlay, ...event })
+      return true
+    }
     /** Put the drawing's current point at `event` and step to the next; finish it if that was the last. */
     const placePoint = (overlay: OverlayImp, event: MouseTouchEvent): void => {
       overlay.eventMoveForDrawing(this._coordinateToPoint(overlay, event))
       overlay.onDrawing?.({ chart, overlay, ...event })
       overlay.nextStep()
-      if (!overlay.isDrawing()) {
-        chartStore.progressOverlayComplete()
-        overlay.completeDrawing?.({ chart, overlay })
-        overlay.onDrawEnd?.({ chart, overlay, ...event })
+      if (finishDrawing(overlay, event)) {
         // TradingView-style auto-edit: if the freshly-drawn overlay
         // includes an editableText figure with empty text (i.e. a
         // text annotation), mount the inline editor automatically so
@@ -255,11 +261,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         const progressOverlayPaneId = progressOverlayInfo.paneId
         if (overlay.isDrawing() && progressOverlayPaneId === paneId) {
           overlay.forceComplete()
-          if (!overlay.isDrawing()) {
-            chartStore.progressOverlayComplete()
-            overlay.completeDrawing?.({ chart, overlay })
-            overlay.onDrawEnd?.({ chart, overlay, ...event })
-          }
+          finishDrawing(overlay, event)
         }
         const index = overlay.points.length - 1
         return this._figureMouseClickEvent(
@@ -314,7 +316,8 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
           if (overlay.isStart()) chartStore.updateProgressOverlayInfo(paneId, true)
           if (chartStore.getProgressOverlayInfo()?.paneId !== paneId) return false
           placePoint(overlay, event)
-          if (overlay.isDrawing()) this._dragDraw = { overlay, x: event.x, y: event.y, moved: false }
+          // Not when `completeDrawing` sent it back to its first point: that one takes a press of its own.
+          if (overlay.isDrawing() && !overlay.isStart()) this._dragDraw = { overlay, x: event.x, y: event.y, moved: false }
           this._swallowClick = true
           return true
         }

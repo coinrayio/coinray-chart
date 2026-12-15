@@ -19,7 +19,9 @@
  * `extendData.pattern` (TV stores the copy too, so the pattern survives the
  * source bars scrolling out or the symbol changing) and lifts the copy 5% of
  * the pane above the source. The copy is stretched between the two points
- * (first bar at point 0, last at point 1) and can be dragged anywhere:
+ * (first bar at point 0, last at point 1) and can be dragged anywhere.
+ * A range without candles has nothing to copy, so it is not finished: the tool
+ * goes back to its first point. The points:
  *
  *   0 anchor — the bar the copy starts at; the first bar's price sits here
  *   1 end    — the last bar sits here horizontally; its price sets the vertical scale
@@ -34,6 +36,7 @@
  */
 
 import type ChartImp from '../../../../Chart'
+import type OverlayImp from '../../../../component/Overlay'
 import type { ProOverlayTemplate } from '../../types'
 import { barIndex, barRange, propertyStore, scaleAlpha } from './common'
 import type { Figure, Ohlc } from './common'
@@ -98,12 +101,15 @@ export const barsPattern = (): ProOverlayTemplate => {
     completeDrawing: ({ overlay, chart: raw }) => {
       const chart = raw as ChartImp
       const ext = (overlay.extendData ?? {}) as BarsPatternExtendData
-      if (ext.pattern !== undefined || overlay.points.length < 2) return
+      if (ext.pattern !== undefined) return
       const data = chart.getDataList()
-      const a = barIndex(chart, overlay.points[0])
-      const b = barIndex(chart, overlay.points[1])
+      // One point when a double-click finishes it early.
+      const [a, b] = overlay.points.length < 2 ? [null, null] : overlay.points.map(p => barIndex(chart, p))
       const range = a !== null && b !== null ? barRange(a, b, data.length) : null
-      if (range === null) return
+      if (range === null) {
+        (overlay as OverlayImp).restartDrawing()
+        return
+      }
       const pattern = data.slice(range.from, range.to + 1).map((d): [number, number, number, number] => [d.open, d.high, d.low, d.close])
       const { first, last } = patternEnds(pattern.map(asBar), ext.mode ?? 'bars')
       // Lift the copy off its source by 5% of the pane height.
@@ -128,8 +134,9 @@ export const barsPattern = (): ProOverlayTemplate => {
       const props = store.get(overlay.id)
       const color = props.lineColor ?? COLOR
       if (ext.pattern === undefined || ext.pattern.length === 0) {
-        // Still picking the range: shade it.
-        if (coordinates.length < 2) return []
+        // Still picking the range: shade it. A finished one without a pattern (saved
+        // over a range without candles before that was refused) paints nothing.
+        if (coordinates.length < 2 || !(overlay as OverlayImp).isDrawing()) return []
         const [a, b] = coordinates
         return [{ type: 'rect', key: 'range', attrs: { x: Math.min(a.x, b.x), y: 0, width: Math.abs(b.x - a.x), height: bounding.height }, styles: { style: 'fill', color: FILL, borderSize: 0 }, ignoreEvent: true }]
       }
