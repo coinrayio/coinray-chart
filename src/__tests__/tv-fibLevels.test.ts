@@ -8,13 +8,16 @@ describe('fibLevelPosition', () => {
   it('is linear in price and pixels by default', () => {
     expect(fibLevelPosition(0.5, far, near, 100, 200)).toEqual({ y: 50, value: 150 })
   })
-  it('interpolates in log space when a mapper is given', () => {
-    const { y, value } = fibLevelPosition(0.5, far, near, 100, 400, (p) => p)
+  it('keeps prices linear and places them through the axis when a mapper is given', () => {
+    expect(fibLevelPosition(0.5, far, near, 100, 400, (p) => p * 2)).toEqual({ y: 500, value: 250 })
+  })
+  it('interpolates in log space with logScale', () => {
+    const { y, value } = fibLevelPosition(0.5, far, near, 100, 400, (p) => p, true)
     expect(value).toBeCloseTo(200)
     expect(y).toBeCloseTo(200)
   })
   it('falls back to linear for non-positive prices', () => {
-    expect(fibLevelPosition(0.5, far, near, -10, 10, (p) => p).value).toBe(0)
+    expect(fibLevelPosition(0.5, far, near, -10, 10, (p) => p, true).value).toBe(0)
   })
 })
 

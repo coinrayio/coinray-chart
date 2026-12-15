@@ -23,7 +23,7 @@ import { DEFAULT_OVERLAY_PROPERTIES } from './types'
 import type { LineAttrs } from '../figure/line'
 
 import { FIBONACCI_RETRACEMENT_LEVELS } from './fibonacciLine'
-import { buildLevelLabels, diagonalStroke, fibLevelPosition, fibOneColor, levelLineStyle, resolveFibSettings } from './fibonacciShared'
+import { buildLevelLabels, diagonalStroke, fibLevelPosition, fibLogAxisToY, fibOneColor, levelLineStyle, resolveFibSettings } from './fibonacciShared'
 
 /** Coerce any CSS colour string to `rgba(r, g, b, alpha)` with
  *  the given alpha (0-1), overriding whatever alpha the input
@@ -177,10 +177,7 @@ const fibonacciSegment = (): ProOverlayTemplate => {
       const anchorNear = reverse ? coordinates[1] : coordinates[0]
       const valueFar = reverse ? (overlay.points[0]?.value ?? 0) : (overlay.points[1]?.value ?? 0)
       const valueNear = reverse ? (overlay.points[1]?.value ?? 0) : (overlay.points[0]?.value ?? 0)
-      // TV `fibLevelsBasedOnLogScale`: interpolate the price in log space.
-      const logToY = ext.logScale === true && yAxis?.name === 'logarithm'
-        ? (price: number) => yAxis.convertToPixel(price)
-        : undefined
+      const toY = fibLogAxisToY(yAxis)
 
       const enabledLevels = ((props.figureLevels?.length ?? 0) > 0 ? props.figureLevels! : FIBONACCI_RETRACEMENT_LEVELS)
         .filter(l => l.enabled === true)
@@ -195,7 +192,7 @@ const fibonacciSegment = (): ProOverlayTemplate => {
       const enrichedLevels = enabledLevels
         .map(level => {
           const percent = level.value ?? 0
-          const { y, value } = fibLevelPosition(percent, anchorFar, anchorNear, valueFar, valueNear, logToY)
+          const { y, value } = fibLevelPosition(percent, anchorFar, anchorNear, valueFar, valueNear, toY, ext.logScale === true)
           const price = decimalFold.formatPrice(thousandsSeparator.format(value.toFixed(precision)))
           const color = fibOneColor(overlay.extendData) ?? level.color ?? props.lineColor ?? DEFAULT_OVERLAY_PROPERTIES.lineColor
           return { percent, y, price, color, text: level.text, lineStyle: level.lineStyle, lineWidth: level.lineWidth, lineDashedValue: level.lineDashedValue }

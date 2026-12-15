@@ -24,6 +24,8 @@
 
 import type { LineStyle, PolygonStyle, TextStyle } from '../../common/Styles'
 import type DeepPartial from '../../common/DeepPartial'
+import type Nullable from '../../common/Nullable'
+import type { YAxis } from '../../component/YAxis'
 import type { FigureLevel, OverlayProperties } from './types'
 import { DEFAULT_OVERLAY_PROPERTIES } from './types'
 
@@ -218,22 +220,28 @@ export interface EnrichedFibLevel {
   lineDashedValue?: number[]
 }
 
-/** Y for a level at `ratio` between the two anchors: linear in pixels, or, for
- *  TV's `fibLevelsBasedOnLogScale`, linear in ln(price) then mapped through
- *  the axis. Needs both prices positive; otherwise falls back to linear. */
+/** Price → y on a log axis, where a level halfway in price is not halfway in
+ *  pixels; undefined on the other axes, which are linear in price. */
+export const fibLogAxisToY = (yAxis: Nullable<YAxis> | undefined): ((price: number) => number) | undefined =>
+  yAxis?.name === 'logarithm' ? (price) => yAxis.convertToPixel(price) : undefined
+
+/** Price and y of a level at `ratio` between the two anchors. The price is
+ *  linear between them, or linear in ln(price) for TV's
+ *  `fibLevelsBasedOnLogScale` (`logScale`, both prices positive). `toY` (see
+ *  `fibLogAxisToY`) puts the line at that price; without it y is linear too. */
 export const fibLevelPosition = (
   ratio: number,
   far: { y: number },
   near: { y: number },
   farVal: number,
   nearVal: number,
-  toY?: (price: number) => number
+  toY?: (price: number) => number,
+  logScale = false
 ): { y: number, value: number } => {
-  if (toY !== undefined && farVal > 0 && nearVal > 0) {
-    const value = Math.exp(Math.log(farVal) + ratio * (Math.log(nearVal) - Math.log(farVal)))
-    return { y: toY(value), value }
-  }
-  return { y: far.y + (near.y - far.y) * ratio, value: farVal + (nearVal - farVal) * ratio }
+  const value = toY !== undefined && logScale && farVal > 0 && nearVal > 0
+    ? Math.exp(Math.log(farVal) + ratio * (Math.log(nearVal) - Math.log(farVal)))
+    : farVal + (nearVal - farVal) * ratio
+  return { y: toY?.(value) ?? far.y + (near.y - far.y) * ratio, value }
 }
 
 /** Base line style with a level's own style / width / dash laid over it. */
@@ -263,12 +271,14 @@ export const buildEnrichedLevels = (opts: {
   chart: { getDecimalFold: () => { formatPrice: (v: string) => string }, getThousandsSeparator: () => { format: (v: string) => string } }
   lineColour: string
   reverse: boolean
-  /** Set to price → y to place levels in log space (`logScale`). */
-  logToY?: (price: number) => number
+  /** `fibLogAxisToY` of the overlay's axis. */
+  toY?: (price: number) => number
+  /** Interpolate level prices in log space. */
+  logScale?: boolean
   /** Paints every level in this colour (`fibOneColor`). */
   oneColor?: string
 }): EnrichedFibLevel[] => {
-  const { levels, anchorFar, anchorNear, valueFar, valueNear, precision, chart, lineColour, reverse, logToY, oneColor } = opts
+  const { levels, anchorFar, anchorNear, valueFar, valueNear, precision, chart, lineColour, reverse, toY, logScale, oneColor } = opts
   const swap = reverse
   const near = swap ? anchorFar : anchorNear
   const far = swap ? anchorNear : anchorFar
@@ -279,7 +289,7 @@ export const buildEnrichedLevels = (opts: {
   return levels
     .map(level => {
       const percent = level.value
-      const { y, value } = fibLevelPosition(percent, far, near, farVal, nearVal, logToY)
+      const { y, value } = fibLevelPosition(percent, far, near, farVal, nearVal, toY, logScale)
       const price = decimalFold.formatPrice(thousandsSeparator.format(value.toFixed(precision)))
       const color = oneColor ?? level.color ?? lineColour
       return { percent, y, price, color, text: level.text, lineStyle: level.lineStyle, lineWidth: level.lineWidth, lineDashedValue: level.lineDashedValue }

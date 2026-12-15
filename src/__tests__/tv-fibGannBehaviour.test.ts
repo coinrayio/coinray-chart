@@ -95,6 +95,32 @@ describe('fib level labels', () => {
     expect(y('normal')).toBe(50)
     expect(y('logarithm')).not.toBe(50)
   })
+
+  it('sit at the price they print on a log axis, with the log setting on or off', () => {
+    const toY = (p: number) => 500 - Math.log10(Math.max(p, Number.MIN_VALUE)) * 100
+    const drawLog = (make: () => unknown, values: number[], extendData: unknown): Fig[] => {
+      const t = make() as { createPointFigures: (a: unknown) => Fig[] }
+      return t.createPointFigures({
+        coordinates: values.map((v, i) => ({ x: i * 50, y: toY(v) })),
+        bounding,
+        chart,
+        yAxis: { ...yAxis, name: 'logarithm', convertToPixel: toY },
+        overlay: { id: 'a', extendData, points: values.map((value, i) => ({ value, timestamp: i })) }
+      })
+    }
+    for (const logScale of [false, true]) {
+      for (const reverse of [false, true]) {
+        for (const [make, values] of [[fibonacciSegment, [126200, 58000]], [fibonacciExtension, [126200, 58000, 87400]]] as const) {
+          const text = labels(drawLog(make, [...values], { logScale, reverse }))
+          expect(text.length).toBeGreaterThan(5)
+          for (const t of text) {
+            const price = Number(/\((-?[\d.]+)\)/.exec(t.attrs.text)![1])
+            expect(t.attrs.y).toBeCloseTo(toY(price), 2)
+          }
+        }
+      }
+    }
+  })
 })
 
 describe('trend-based fib extension', () => {

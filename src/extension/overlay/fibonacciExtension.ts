@@ -26,6 +26,7 @@ import {
   buildLevelLines,
   diagonalStroke,
   FIB_TV_LEVELS,
+  fibLogAxisToY,
   resolveFibSettings
 } from './fibonacciShared'
 
@@ -133,10 +134,9 @@ const fibonacciExtension = (): ProOverlayTemplate => {
       const p0 = points[0]?.value ?? 0
       const p1 = points[1]?.value ?? 0
       const p2 = points[2]?.value ?? 0
-      const logToY = settings.logScale && yAxis?.name === 'logarithm' && p0 > 0 && p1 > 0 && p2 > 0
-        ? (price: number) => yAxis.convertToPixel(price)
-        : undefined
-      const virtualNearValue = logToY !== undefined ? p2 * (p1 / p0) ** dir : p2 + valueDif
+      const toY = fibLogAxisToY(yAxis)
+      const logScale = settings.logScale && toY !== undefined && p0 > 0 && p1 > 0 && p2 > 0
+      const virtualNearValue = logScale ? p2 * (p1 / p0) ** dir : p2 + valueDif
 
       const enriched = buildEnrichedLevels({
         levels: (((props.figureLevels?.length ?? 0) > 0 ? props.figureLevels! : FIBONACCI_EXTENSION_LEVELS) as FigureLevel[])
@@ -150,7 +150,8 @@ const fibonacciExtension = (): ProOverlayTemplate => {
         lineColour: props.lineColor ?? DEFAULT_OVERLAY_PROPERTIES.lineColor,
         reverse: false,
         oneColor: settings.oneColor,
-        logToY
+        toY,
+        logScale
       })
 
       if (settings.showBackground) {
