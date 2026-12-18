@@ -181,6 +181,19 @@ describe('y-axis range', () => {
     expect(axis.getRange().to).toBeLessThan(200)
   })
 
+  it('leaves a hidden indicator out of the primary range, as TradingView does (chat #51280)', () => {
+    // Yearly pivots on a coin that fell 90%: levels far below 0 and above the
+    // price. Hidden, they still squashed the candles on every market switch.
+    const pivots = indicator([-3000, -3000, 7000, 7000], { visible: false, precision: 0 })
+    const axis = makeAxis(normal, [pivots])
+    axis.buildTicks(true)
+    const { from, to } = axis.getRange()
+    expect(from).toBeGreaterThan(50)
+    expect(to).toBeLessThan(200)
+    // Nor do its decimals: the labels keep the market's precision.
+    expect(axis.getTicks().some(tick => tick.text.includes('.'))).toBe(true)
+  })
+
   it('ranges the secondary axis over its own indicators only, ignoring candles and visibility', () => {
     const bound = indicator([1, 2, 3, 4], { yAxis: 'secondary', precision: 5 })
     const hidden = indicator([9000, 9000, 9000, 9000], { yAxis: 'secondary', visible: false })

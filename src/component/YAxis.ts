@@ -165,12 +165,17 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
   }
 
   // Ratio is in real space, the space the pixel mapping is linear in.
-  /** The pane's indicators plotted against this axis. */
+  /**
+   * The pane's indicators plotted against this axis. A hidden one draws
+   * nothing, so it has no say in the range, the precision or the width, as on
+   * TradingView: hidden yearly pivots on a coin that fell 90% squashed the
+   * candles of every market opened (chat #51280).
+   */
   protected getBoundIndicators (): IndicatorImp[] {
     const parent = this.getParent()
     const secondary = this.secondary
     return parent.getChart().getChartStore().getIndicatorsByPaneId(parent.getId())
-      .filter(indicator => isBoundToAxis(indicator, secondary) && (!secondary || indicator.visible))
+      .filter(indicator => isBoundToAxis(indicator, secondary) && indicator.visible)
   }
 
   private _lockFromRange (range: AxisRange): void {

@@ -29,6 +29,7 @@ interface Fixture {
 interface FakeIndicator {
   shouldOhlc: boolean
   precision: number
+  visible: boolean
   minValue?: number
   maxValue?: number
   figures: Array<{ key: string, type?: string, baseValue?: number }>
@@ -130,6 +131,7 @@ describe('scaleSeriesOnly (E4)', () => {
   const far: FakeIndicator = {
     shouldOhlc: false,
     precision: 2,
+    visible: true,
     maxValue: 1000,
     figures: [{ key: 'v' }],
     result: [{ v: 900 }, { v: 900 }, { v: 900 }, { v: 900 }]
@@ -157,6 +159,7 @@ describe('column base in range', () => {
   const columns = (v = 1): FakeIndicator => ({
     shouldOhlc: false,
     precision: 2,
+    visible: true,
     figures: [{ key: 'v', type: 'bar', baseValue: 0 }],
     result: [{ v }, { v }, { v }, { v }]
   })
