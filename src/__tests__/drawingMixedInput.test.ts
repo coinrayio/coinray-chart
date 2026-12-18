@@ -86,6 +86,8 @@ function setup (bars = BARS): Rig {
     getPane: () => pane,
     getBounding: () => bounding,
     setForceCursor: () => {},
+    getForceCursor: () => null,
+    setCursor: () => {},
     setPinnedCrosshair: () => {},
     getPinnedCrosshair: () => null,
     dispatchEvent: (name: never, e: MouseTouchEvent) => view.dispatchEvent(name, e)
@@ -287,5 +289,34 @@ describe('the quick measure', () => {
     expect(overlays(store).map((o) => o.name)).toEqual(['measure'])
     press(pointer)
     expect(overlays(store)).toHaveLength(0)
+  })
+})
+
+// TradingView redraws the moment Shift or Ctrl goes down or up. Here the line
+// waited for the next mouse move, so holding the key looked like it did nothing.
+describe('a modifier pressed or released with the mouse at rest', () => {
+  const key = (doc: EventTarget, type: 'keydown' | 'keyup', mods: { shiftKey?: boolean, ctrlKey?: boolean }, k: string): void => {
+    doc.dispatchEvent(Object.assign(new globalThis.Event(type), { key: k, shiftKey: false, ctrlKey: false, metaKey: false, ...mods }))
+  }
+  const doc = (container: EventTarget): EventTarget => (container as unknown as { ownerDocument: EventTarget }).ownerDocument
+
+  it('Shift snaps the point being placed straight away, and letting go frees it', () => {
+    const { pick, click, event, container, x, store } = setup()
+    const id = pick('mouse', { name: 'segment' })
+    click(x(3), 50)
+    event.mouseMoveEvent({ x: x(8), y: 60, pageX: x(8), pageY: 60 })
+    const second = (): number => store.getOverlaysByFilter({ id })[0].points[1].value as number
+    expect(second()).toBeCloseTo(60)
+    key(doc(container), 'keydown', { shiftKey: true }, 'Shift')
+    expect(second()).toBeCloseTo(50)
+    key(doc(container), 'keyup', {}, 'Shift')
+    expect(second()).toBeCloseTo(60)
+  })
+
+  it('leaves the chart alone when nothing is being drawn or dragged', () => {
+    const { event, container, store } = setup()
+    event.mouseMoveEvent({ x: 100, y: 60, pageX: 100, pageY: 60 })
+    expect(() => { key(doc(container), 'keydown', { shiftKey: true }, 'Shift') }).not.toThrow()
+    expect(store.getOverlaysByFilter({})).toHaveLength(0)
   })
 })

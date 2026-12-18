@@ -118,6 +118,29 @@ export default class Event implements EventHandler {
     }
   }
 
+  // Where the mouse last was, and whether a button was down, so a modifier
+  // pressed or released with the mouse at rest can redo that move.
+  private _lastMouse: Nullable<{ event: MouseTouchEvent, pressed: boolean }> = null
+  /**
+   * Shift (snap) and Cmd/Ctrl (magnet) are read off the mouse event, so
+   * holding one changed nothing until the mouse moved, and it looked as if the
+   * key did nothing. TradingView redraws on the key itself: here the last move
+   * is replayed with the keys as they now are, while a drawing is being placed
+   * or dragged.
+   */
+  private readonly _onModifierKey = (e: KeyboardEvent): void => {
+    if (e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Meta') return
+    const last = this._lastMouse
+    if (last === null) return
+    const store = this._chart.getChartStore()
+    if (!store.isOverlayDrawing() && store.getPressedOverlayInfo().overlay === null) return
+    const event = { ...last.event, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey }
+    last.event = event
+    if (last.pressed) this.pressedMouseMoveEvent(event)
+    else this.mouseMoveEvent(event)
+    this._chart.updatePane(UpdateLevel.Overlay)
+  }
+
   constructor (container: HTMLElement, chart: Chart) {
     this._container = container
     this._chart = chart
@@ -127,6 +150,8 @@ export default class Event implements EventHandler {
       isOverlayDrawing: () => chart.getChartStore().isOverlayDrawing()
     })
     container.ownerDocument.addEventListener('pointerdown', this._onDocumentPointerDown, { capture: true, passive: true })
+    container.ownerDocument.addEventListener('keydown', this._onModifierKey)
+    container.ownerDocument.addEventListener('keyup', this._onModifierKey)
   }
 
   /** Called by the chart after `createOverlay`: a tool picked by touch shows its crosshair straight away. */
@@ -383,6 +408,7 @@ export default class Event implements EventHandler {
   }
 
   mouseMoveEvent (e: MouseTouchEvent): boolean {
+    this._lastMouse = e.isTouch === true ? null : { event: e, pressed: false }
     const { pane, widget } = this._findWidgetByEvent(e)
     const event = this._makeWidgetEvent(e, widget)
     if (
@@ -424,6 +450,7 @@ export default class Event implements EventHandler {
   }
 
   pressedMouseMoveEvent (e: MouseTouchEvent): boolean {
+    this._lastMouse = e.isTouch === true ? null : { event: e, pressed: true }
     const downWidget = this._mouseDownWidget
     if (downWidget !== null) {
       const downName = downWidget.getName()
@@ -501,6 +528,7 @@ export default class Event implements EventHandler {
   }
 
   mouseUpEvent (e: MouseTouchEvent): boolean {
+    if (this._lastMouse !== null) this._lastMouse.pressed = false
     // Close a marquee before anything else: commit whatever it swept up and
     // drop the rect. Adds to the existing selection, so several sweeps (and
     // Cmd-clicks) accumulate the way TradingView's do.
@@ -693,6 +721,7 @@ export default class Event implements EventHandler {
   }
 
   mouseLeaveEvent (e: MouseTouchEvent): boolean {
+    this._lastMouse = null
     const chartStore = this._chart.getChartStore()
     // Leaving the chart is leaving whatever was under the pointer. Without
     // this, a hovered drawing keeps its hover (and any tooltip it draws) until
@@ -1330,6 +1359,8 @@ export default class Event implements EventHandler {
 
   destroy (): void {
     this._container.ownerDocument.removeEventListener('pointerdown', this._onDocumentPointerDown, { capture: true })
+    this._container.ownerDocument.removeEventListener('keydown', this._onModifierKey)
+    this._container.ownerDocument.removeEventListener('keyup', this._onModifierKey)
     this._measureDismiss?.()
     this._event.destroy()
   }
