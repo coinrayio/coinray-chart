@@ -113,6 +113,9 @@ export default class Event implements EventHandler {
   private readonly _onDocumentPointerDown = (e: PointerEvent): void => {
     this._lastInputTouch = e.pointerType === 'touch'
     this._lastInputPen = e.pointerType === 'pen'
+    if (this._chart.getChartStore().setTouchInput(this._lastInputTouch || this._lastInputPen)) {
+      this._chart.updatePane(UpdateLevel.Overlay)
+    }
   }
 
   constructor (container: HTMLElement, chart: Chart) {

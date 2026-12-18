@@ -2787,6 +2787,25 @@ export default class StoreImp implements Store {
     return this._overlays.size === 0 && this._progressOverlayInfo === null
   }
 
+  /**
+   * Whether the last press on the page was a finger (or a pen, which reaches
+   * the chart as touch events). Drawing handles are drawn larger then, as on
+   * TradingView, so the handle you see matches what a finger can grab.
+   */
+  // A phone or tablet starts out as touch, before its first tap.
+  private _touchInput = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+
+  isTouchInput (): boolean {
+    return this._touchInput
+  }
+
+  /** Returns whether it changed. */
+  setTouchInput (touch: boolean): boolean {
+    if (this._touchInput === touch) return false
+    this._touchInput = touch
+    return true
+  }
+
   isOverlayDrawing (): boolean {
     const info = this._progressOverlayInfo
     if (info !== null) {

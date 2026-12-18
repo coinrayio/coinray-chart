@@ -75,6 +75,22 @@ const DRAG_DRAW_MIN_PX = 4
 const DRAG_MOVE_MIN_PX = 4
 /** A finger wobbles more than a mouse. */
 const TOUCH_DRAG_MOVE_MIN_PX = 8
+/**
+ * How far from a selected drawing's handle a finger still grabs it. The
+ * handle paints 12px across and a fingertip covers 40px or more, so at the
+ * painted size a touch mostly missed and moved the whole drawing or panned
+ * the chart. TradingView grabs a handle by touch within 26px (its touch
+ * anchor radius 13 plus touch tolerance 13); when two handles are that
+ * close, the nearer one wins. Once the finger moves, the handle goes to it,
+ * as on TradingView.
+ */
+const TOUCH_HANDLE_HIT_RADIUS_PX = 26
+/**
+ * After a touch, handles are drawn this much larger: TradingView's anchor is
+ * 6px with a mouse and 13px by touch, and ours is 6px (5, ×1.2 in stroke
+ * mode) with a mouse.
+ */
+const TOUCH_HANDLE_SCALE = 13 / 6
 const SELECTION_RECT_FILL = 'rgba(41, 98, 255, 0.12)'
 const TEXT_EDITOR_CLASS = 'klc-overlay-text-editor'
 
@@ -93,11 +109,20 @@ const SELECTION_RECT_STROKE = 'rgba(41, 98, 255, 0.9)'
  *  (e.g. the trade handles, which are controls rather than drawings). */
 export const OVERLAY_Z_LEVEL_ABOVE_CROSSHAIR = 1000
 
+function figureCenter (type: string, attrs: unknown): Nullable<Coordinate> {
+  const a = attrs as { x?: unknown, y?: unknown, r?: unknown, width?: unknown, height?: unknown }
+  if (!isNumber(a.x) || !isNumber(a.y)) return null
+  if (type === 'rect' && isNumber(a.width) && isNumber(a.height)) return { x: a.x + a.width / 2, y: a.y + a.height / 2 }
+  return { x: a.x, y: a.y }
+}
+
 export default class OverlayView<C extends Axis = YAxis> extends View<C> {
   // Where the current drag started, pane-local, for Shift axis-locking.
   private _pressStart: Nullable<Coordinate> = null
   // Whether the current press has travelled past the drag threshold.
   private _pressMoved = false
+  // The handle a touch event is nearest to, worked out once per event.
+  private readonly _touchHandleByEvent = new WeakMap<MouseTouchEvent, Nullable<Eventful>>()
 
   /**
    * Which overlay each hit-testable figure belongs to, and whether it is one
@@ -1323,9 +1348,53 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
   protected override createFigure (create: FigureCreate, eventHandler?: EventHandler): Nullable<Figure> {
     const figure = super.createFigure(create, eventHandler)
     if (figure !== null && isValid(eventHandler) && this._drawingOwner !== null) {
-      this._figureOwners.set(figure as unknown as Eventful, this._drawingOwner)
+      const eventful = figure as unknown as Eventful
+      this._figureOwners.set(eventful, this._drawingOwner)
+      if (this._drawingOwner.handle) {
+        const painted = Object.getPrototypeOf(eventful) as { checkEventOn: (this: Eventful, event: MouseTouchEvent) => boolean }
+        const exact = (event: MouseTouchEvent): boolean => painted.checkEventOn.call(eventful, event) === true
+        eventful.checkEventOn = (event: MouseTouchEvent): boolean => {
+          if (event.isTouch !== true) return exact(event)
+          const nearest = this._touchHandleAt(event)
+          return nearest === null ? exact(event) : nearest === eventful
+        }
+      }
     }
     return figure
+  }
+
+  /**
+   * The handle a finger is on: the nearest within `TOUCH_HANDLE_HIT_RADIUS_PX`
+   * among the handles of drawings a finger may drag (selected, or a chart
+   * control that opts in). Null leaves every handle to its painted shape.
+   */
+  private _touchHandleAt (event: MouseTouchEvent): Nullable<Eventful> {
+    const cached = this._touchHandleByEvent.get(event)
+    if (cached !== undefined) return cached
+    const chartStore = this.getWidget().getPane().getChart().getChartStore()
+    const selectedId = chartStore.getClickOverlayInfo().overlay?.id
+    let best: Nullable<Eventful> = null
+    let bestDistance = TOUCH_HANDLE_HIT_RADIUS_PX
+    const children = this.getChildren()
+    // Dispatch order, so on a tie the handle hit-tested first (a selected
+    // drawing's, see `_drawPass`) keeps it.
+    for (let i = children.length - 1; i > -1; i--) {
+      const child = children[i]
+      const owner = this._figureOwners.get(child)
+      if (owner?.handle !== true || owner.overlay.lock) continue
+      const { overlay } = owner
+      if (overlay.id !== selectedId && !chartStore.isOverlaySelected(overlay.id) && !overlay.dragUnselectedOnTouch) continue
+      const { attrs } = child as unknown as Figure
+      const center = figureCenter(isValid((attrs as { r?: unknown }).r) ? 'circle' : 'rect', attrs)
+      if (center === null) continue
+      const distance = Math.hypot(event.x - center.x, event.y - center.y)
+      if (distance <= bestDistance) {
+        if (distance < bestDistance || best === null) best = child
+        bestDistance = distance
+      }
+    }
+    this._touchHandleByEvent.set(event, best)
+    return best
   }
 
   /**
@@ -1799,6 +1868,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         // drawing's own: a line at 0% opacity would take its handles with it.
         const pointStyles = { ...defaultStyles.point, ...overlay.styles?.point }
         const isTvMode = pointStyles.mode === 'stroke'
+        const touchInput = chartStore.isTouchInput()
         // Get chart container background color for stroke-mode fill
         let bgColor = '#000000'
         if (isTvMode) {
@@ -1835,6 +1905,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
             borderColor = pointStyles.activeBorderColor
             borderSize = pointStyles.activeBorderSize
           }
+          if (touchInput) radius = Math.round(radius * TOUCH_HANDLE_SCALE)
 
           const cursor = overlay.handleCursor?.({ overlay, coordinates, index })
 

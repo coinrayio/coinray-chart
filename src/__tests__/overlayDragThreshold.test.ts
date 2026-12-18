@@ -78,7 +78,7 @@ function setup (): { store: StoreImp, view: OverlayView, a: OverlayImp, x: (i: n
     updatePane: () => {}
   }
   const pane = { getId: () => 'candle_pane', getChart: () => chart, getAxisComponent: () => axis }
-  const widget = { getPane: () => pane, setForceCursor: () => {}, getBounding: () => ({ width: 400, height: 200, left: 0, top: 0 }) }
+  const widget = { getPane: () => pane, setForceCursor: () => {}, setPinnedCrosshair: () => {}, getBounding: () => ({ width: 400, height: 200, left: 0, top: 0 }) }
   const view = new OverlayView(widget as never)
   // Added B first, so A paints (and, unaided, hit-tests) on top.
   const [, aId] = store.addOverlays([
@@ -149,16 +149,19 @@ describe('dragging an existing drawing', () => {
 
   it('a tap selects the drawing, then a finger drags it past a wider threshold', () => {
     const { store, view, a, x, draw } = setup()
+    // Wide enough that its middle is out of a finger's reach of both handles.
+    store.overrideOverlay({ id: a.id, points: [{ timestamp: ts(2), value: 10 }, { timestamp: ts(18), value: 190 }] })
     draw()
-    expect(view.dispatchEvent('mouseClickEvent', touch(x(5), 40))).toBe(true)
+    expect(view.dispatchEvent('mouseClickEvent', touch(x(10), 100))).toBe(true)
     expect(store.getClickOverlayInfo().overlay?.id).toBe(a.id)
     draw()
     const before = valueOf(a)
-    expect(view.dispatchEvent('mouseDownEvent', touch(x(5), 40))).toBe(true)
+    expect(view.dispatchEvent('mouseDownEvent', touch(x(10), 100))).toBe(true)
+    expect(store.getPressedOverlayInfo().figureType).toBe('other')
     // 6px moves a mouse drag but not a finger.
-    view.dispatchEvent('pressedMouseMoveEvent', touch(x(5), 46))
+    view.dispatchEvent('pressedMouseMoveEvent', touch(x(10), 106))
     expect(valueOf(a)).toBe(before)
-    view.dispatchEvent('pressedMouseMoveEvent', touch(x(5), 52))
+    view.dispatchEvent('pressedMouseMoveEvent', touch(x(10), 112))
     expect(valueOf(a) - before).toBeCloseTo(12)
   })
 
@@ -180,4 +183,72 @@ describe('dragging an existing drawing', () => {
     draw()
     expect(view.dispatchEvent('mouseDownEvent', touch(x(7), 60))).toBe(false)
   })
+
+  // A fingertip covers 40px or more; a 12px handle was hit only by luck, and
+  // the miss moved the whole drawing or panned the chart instead.
+  describe('a finger on a selected drawing\'s handle', () => {
+    const selectA = (s: ReturnType<typeof setup>): void => {
+      s.draw()
+      s.view.dispatchEvent('mouseClickEvent', touch(s.x(7), 60))
+      s.draw()
+    }
+
+    it('grabs the handle from a finger\'s width away, outside the drawing', () => {
+      const s = setup()
+      selectA(s)
+      // A's second point is (x(8), 70); this is 16px right and below, in empty space.
+      expect(s.view.dispatchEvent('mouseDownEvent', touch(s.x(8) + 12, 80))).toBe(true)
+      const pressed = s.store.getPressedOverlayInfo()
+      expect(pressed.overlay?.id).toBe(s.a.id)
+      expect(pressed.figureType).toBe('point')
+      expect(pressed.figureIndex).toBe(1)
+    })
+
+    it('takes the handle over the body when the finger lands inside the drawing near it', () => {
+      const s = setup()
+      selectA(s)
+      expect(s.view.dispatchEvent('mouseDownEvent', touch(s.x(8) - 10, 62))).toBe(true)
+      expect(s.store.getPressedOverlayInfo().figureType).toBe('point')
+      expect(s.store.getPressedOverlayInfo().figureIndex).toBe(1)
+    })
+
+    it('a mouse keeps the exact handle', () => {
+      const s = setup()
+      s.draw()
+      s.view.dispatchEvent('mouseClickEvent', at(s.x(7), 60))
+      s.draw()
+      s.view.dispatchEvent('mouseDownEvent', at(s.x(8) - 10, 62))
+      expect(s.store.getPressedOverlayInfo().figureType).toBe('other')
+    })
+
+    it('once dragged, the point goes under the finger, as on TradingView', () => {
+      const s = setup()
+      selectA(s)
+      s.view.dispatchEvent('mouseDownEvent', touch(s.x(8) + 12, 80))
+      s.view.dispatchEvent('pressedMouseMoveEvent', touch(s.x(8) + 12, 100))
+      expect(s.a.points[1].value).toBeCloseTo(100)
+    })
+  })
+
+  // TradingView draws its anchors at 6px with a mouse and 13px after a touch.
+  describe('handle size', () => {
+    const handleRadii = (s: ReturnType<typeof setup>): number[] => {
+      s.draw()
+      s.view.dispatchEvent('mouseClickEvent', at(s.x(7), 60))
+      s.draw()
+      const children = (s.view as unknown as { getChildren: () => Array<{ attrs: { r?: number } }> }).getChildren()
+      return [...new Set(children.map(c => c.attrs.r).filter((r): r is number => typeof r === 'number'))]
+    }
+
+    it('is 6px with a mouse', () => {
+      expect(handleRadii(setup())).toEqual([6])
+    })
+
+    it('is 13px after a touch', () => {
+      const s = setup()
+      s.store.setTouchInput(true)
+      expect(handleRadii(s)).toEqual([13])
+    })
+  })
 })
+
