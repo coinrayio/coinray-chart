@@ -88,8 +88,8 @@ const emojiMarker = (): ProOverlayTemplate => {
     name: 'emojiMarker',
     totalStep: 2,
     needDefaultPointFigure: false,
-    needDefaultXAxisFigure: false,
-    needDefaultYAxisFigure: false,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
 
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length === 0) return []

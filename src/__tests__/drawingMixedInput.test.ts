@@ -320,3 +320,34 @@ describe('a modifier pressed or released with the mouse at rest', () => {
     expect(store.getOverlaysByFilter({})).toHaveLength(0)
   })
 })
+
+describe('selecting a drawing the mouse just finished', () => {
+  it.each([['emojiMarker', 1], ['segment', 2]])('selects a new %s, so the arrow keys move it', (name, clicks) => {
+    const { pick, click, x, store } = setup()
+    const selected: string[] = []
+    const id = pick('mouse', { name, onSelected: ({ overlay }) => { selected.push(overlay.id) } })
+    for (let i = 0; i < clicks; i++) click(x(3 + i * 4), 50 + i * 10)
+    expect(selected).toEqual([id])
+    expect(store.getSelectedOverlayIds()).toEqual([id])
+    expect(store.getClickOverlayInfo().overlay?.id).toBe(id)
+  })
+
+  it('leaves the selection alone after a measure', () => {
+    const { pick, click, x, store } = setup()
+    const id = pick('mouse', { name: 'segment' })
+    click(x(3), 50)
+    click(x(7), 60)
+    pick('mouse', { name: 'measure' })
+    click(x(9), 50)
+    click(x(12), 60)
+    expect(store.getSelectedOverlayIds()).toEqual([id])
+  })
+
+  it('does not select a drawing its onDrawEnd removed', () => {
+    const { pick, click, x, store } = setup()
+    pick('mouse', { name: 'emojiMarker', onDrawEnd: ({ overlay }) => { store.removeOverlay({ id: overlay.id }) } })
+    click(x(3), 50)
+    expect(store.getSelectedOverlayIds()).toEqual([])
+    expect(store.getClickOverlayInfo().overlay).toBeNull()
+  })
+})
