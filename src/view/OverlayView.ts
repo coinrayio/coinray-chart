@@ -195,6 +195,23 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         this._maybeAutoStartEditingAfterDraw(overlay)
       }
     }
+    /**
+     * Select a drawing the mouse just finished, as the click path does for
+     * touch. Its click is swallowed (the press placed the point), so without
+     * this a new drawing took no arrow keys and showed no axis values until it
+     * was clicked again. Not the measure, which must leave the selection alone,
+     * nor a drawing the host removed in its `onDrawEnd`.
+     */
+    const selectDrawn = (overlay: OverlayImp, event: MouseTouchEvent): void => {
+      if (overlay.isDrawing() || overlay.name === 'measure') return
+      if (chartStore.getOverlaysByFilter({ id: overlay.id }).length === 0) return
+      chartStore.setSelectedOverlayIds([overlay.id])
+      chartStore.setClickOverlayInfo(
+        { paneId, overlay, figureType: 'point', figureIndex: overlay.points.length - 1, figure: null },
+        (o, f) => this._processOverlaySelectedEvent(o, f, event),
+        (o, f) => this._processOverlayDeselectedEvent(o, f, event)
+      )
+    }
     this.registerEvent('mouseMoveEvent', event => {
       const progressOverlayInfo = chartStore.getProgressOverlayInfo()
       if (progressOverlayInfo !== null) {
@@ -341,6 +358,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
           if (overlay.isStart()) chartStore.updateProgressOverlayInfo(paneId, true)
           if (chartStore.getProgressOverlayInfo()?.paneId !== paneId) return false
           placePoint(overlay, event)
+          selectDrawn(overlay, event)
           // Not when `completeDrawing` sent it back to its first point: that one takes a press of its own.
           if (overlay.isDrawing() && !overlay.isStart()) this._dragDraw = { overlay, x: event.x, y: event.y, moved: false }
           this._swallowClick = true
@@ -354,7 +372,10 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         this._dragDraw = null
         // A drag places the next point where it was let go; a still press
         // leaves it to follow the mouse, as a click does.
-        if (dragDraw.moved && dragDraw.overlay.isDrawing()) placePoint(dragDraw.overlay, event)
+        if (dragDraw.moved && dragDraw.overlay.isDrawing()) {
+          placePoint(dragDraw.overlay, event)
+          selectDrawn(dragDraw.overlay, event)
+        }
         return true
       }
       // Handle continuous drawing mode - complete on mouse up
