@@ -76,26 +76,35 @@ const MIN_SIZE = 10
 const BOX_PADDING = 4
 /** Half the box at the smallest sizes, so the corner handles stay apart. */
 const MIN_BOX_HALF = 14
-/** The rotate handle's distance above the box. */
-const ROTATE_STEM = 24
-const ROTATE_HANDLE = 4
 const ROTATE_SNAP = Math.PI / 12
+/** The invisible zones just outside the corners that turn the glyph: how far out they sit, and their radius. */
+const ROTATE_ZONE_OFFSET = 14
+const ROTATE_ZONE_RADIUS = 12
+/** A finger takes the nearest handle, so the zones move out to leave the corners room. */
+const ROTATE_ZONE_TOUCH_OFFSET = 30
 
-/**
- * The selection box's corners (clockwise from top left), then the rotate
- * handle, all turned with the glyph about its point.
- */
-const boxHandlePositions = (center: Coordinate, size: number, angle: number): Coordinate[] => {
-  const half = Math.max(size / 2 + BOX_PADDING, MIN_BOX_HALF)
+/** The selection box's corners, clockwise from top left, turned with the glyph about its point; `outset` px further out along the diagonal. */
+const boxCorners = (center: Coordinate, size: number, angle: number, outset = 0): Coordinate[] => {
+  const half = Math.max(size / 2 + BOX_PADDING, MIN_BOX_HALF) + outset / Math.SQRT2
   const cos = Math.cos(angle)
   const sin = Math.sin(angle)
-  return [[-half, -half], [half, -half], [half, half], [-half, half], [0, -half - ROTATE_STEM]]
+  return [[-half, -half], [half, -half], [half, half], [-half, half]]
     .map(([x, y]) => ({ x: center.x + x * cos - y * sin, y: center.y + x * sin + y * cos }))
+}
+
+const angleFrom = (center: Coordinate, to: Coordinate): number => Math.atan2(to.y - center.y, to.x - center.x)
+
+/** A curved double arrow around the glyph's centre, seen from `corner`. No browser has one built in. */
+const rotateCursor = (center: Coordinate, corner: Coordinate): string => {
+  const degrees = Math.round(angleFrom(center, corner) * 12 / Math.PI) * 15
+  const path = '<path d="M8 5A10 10 0 0 1 8 19M12 5H8V9M12 19H8V15"/>'
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate(${degrees} 12 12)"><g stroke="white" stroke-width="3.5">${path}</g><g stroke="black" stroke-width="1.5">${path}</g></g></svg>`
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`
 }
 
 /** The resize arrow pointing from the centre through a corner, whichever way the box is turned. */
 const resizeCursor = (center: Coordinate, corner: Coordinate): string => {
-  const eighth = Math.round(Math.atan2(corner.y - center.y, corner.x - center.x) / (Math.PI / 4))
+  const eighth = Math.round(angleFrom(center, corner) / (Math.PI / 4))
   return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(eighth + 4) % 4]
 }
 
@@ -134,10 +143,14 @@ const emojiMarker = (): ProOverlayTemplate => {
     }
   }
 
-  const handlesOf = (overlay: Overlay, center: Coordinate): Coordinate[] => {
+  const cornersOf = (overlay: Overlay, center: Coordinate, outset?: number): Coordinate[] => {
     const { textFontSize, angle } = resolve(overlay)
-    return boxHandlePositions(center, textFontSize, angle ?? 0)
+    return boxCorners(center, textFontSize, angle ?? 0, outset)
   }
+
+  // The turn in progress: a glyph turns as far as the pointer went around it
+  // since the press, so it doesn't jump to the pointer when grabbed.
+  let turn: { press: Coordinate, angle: number } | null = null
 
   return {
     name: 'emojiMarker',
@@ -172,52 +185,47 @@ const emojiMarker = (): ProOverlayTemplate => {
         (click.overlay?.id === overlay.id && click.figureType !== 'none') ||
         store.isOverlaySelected(overlay.id)
       ) {
-        const handles = handlesOf(overlay, coordinates[0])
-        const corners = handles.slice(0, ROTATE_HANDLE)
-        const color = store.getStyles().overlay.point.borderColor
-        const top = { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 }
-        figures.push(
-          {
-            type: 'polygon',
-            attrs: { coordinates: corners },
-            styles: { style: 'stroke', borderColor: color, borderSize: 1 },
-            ignoreEvent: true
-          },
-          {
-            type: 'line',
-            attrs: { coordinates: [top, handles[ROTATE_HANDLE]] },
-            styles: { color, size: 1 },
-            ignoreEvent: true
-          }
-        )
+        figures.push({
+          type: 'polygon',
+          attrs: { coordinates: cornersOf(overlay, coordinates[0]) },
+          styles: { style: 'stroke', borderColor: store.getStyles().overlay.point.borderColor, borderSize: 1 },
+          ignoreEvent: true
+        })
       }
       return figures
     },
 
-    createExtraHandles: ({ overlay, coordinates }) => coordinates.length === 0 ? [] : handlesOf(overlay, coordinates[0]),
+    // The four rotate zones, then the four corners, which win where they overlap.
+    createExtraHandles: ({ overlay, coordinates, isTouch }) => coordinates.length === 0
+      ? []
+      : [
+          ...cornersOf(overlay, coordinates[0], isTouch === true ? ROTATE_ZONE_TOUCH_OFFSET : ROTATE_ZONE_OFFSET)
+            .map(c => ({ ...c, zoneRadius: ROTATE_ZONE_RADIUS, hideWhileDragged: true })),
+          ...cornersOf(overlay, coordinates[0])
+        ],
 
     // `index` counts the marker's one point first.
     handleCursor: ({ overlay, coordinates, index }) => {
       if (index === 0 || coordinates.length === 0) return undefined
-      if (index - 1 === ROTATE_HANDLE) return 'grab'
-      return resizeCursor(coordinates[0], handlesOf(overlay, coordinates[0])[index - 1])
+      const corner = cornersOf(overlay, coordinates[0])[(index - 1) % 4]
+      return index <= 4 ? rotateCursor(coordinates[0], corner) : resizeCursor(coordinates[0], corner)
     },
 
     // As on TV the point stays put: a corner sizes the glyph by its distance
-    // from the centre, the handle above the box turns it.
-    moveExtraHandle: ({ overlay, index, coordinate, coordinates, shiftKey }) => {
-      const dx = coordinate.x - coordinates[0].x
-      const dy = coordinate.y - coordinates[0].y
+    // from the centre, the zone just outside it turns the glyph.
+    moveExtraHandle: ({ overlay, index, coordinate, coordinates, shiftKey, pressCoordinate }) => {
       const current = resolve(overlay)
       const ext = typeof overlay.extendData === 'object' ? overlay.extendData as EmojiMarkerProperties | null : null
-      if (index === ROTATE_HANDLE) {
-        const turned = Math.atan2(dx, -dy)
+      if (index < 4) {
+        const press = pressCoordinate ?? coordinate
+        if (turn?.press !== press) turn = { press, angle: current.angle ?? 0 }
+        const turned = turn.angle + angleFrom(coordinates[0], coordinate) - angleFrom(coordinates[0], press)
         const angle = shiftKey === true ? Math.round(turned / ROTATE_SNAP) * ROTATE_SNAP : turned
         // A new object: the old one can be shared with the saved state.
-        overlay.extendData = { text: current.text, ...ext, angle }
+        overlay.extendData = { text: current.text, ...ext, angle: Math.atan2(Math.sin(angle), Math.cos(angle)) }
         return
       }
-      const half = Math.hypot(dx, dy) / Math.SQRT2
+      const half = Math.hypot(coordinate.x - coordinates[0].x, coordinate.y - coordinates[0].y) / Math.SQRT2
       const textFontSize = Math.max(MIN_SIZE, Math.round((half - BOX_PADDING) * 2))
       if (ext?.textFontSize !== undefined) {
         overlay.extendData = { ...ext, textFontSize }

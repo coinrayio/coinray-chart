@@ -333,7 +333,7 @@ export interface Overlay<E = unknown> extends OverlayEventCollection<E> {
    * `square` draws TV's square edge handle instead of a ring. Shown wherever
    * the default point handles are.
    */
-  createExtraHandles: Nullable<(params: { overlay: Overlay<E>, coordinates: Coordinate[] }) => OverlayExtraHandle[]>
+  createExtraHandles: Nullable<(params: { overlay: Overlay<E>, coordinates: Coordinate[], isTouch?: boolean }) => OverlayExtraHandle[]>
 
   /**
    * Applies a drag of extra handle `index` (into `createExtraHandles`) at
@@ -359,6 +359,8 @@ export interface Overlay<E = unknown> extends OverlayEventCollection<E> {
     toCoordinate: (point: Partial<Point>) => Coordinate | null
     /** `coordinates` as they were at the press: a size kept through the drag measures from here, as each step's pixels are rounded. */
     pressCoordinates: Coordinate[]
+    /** Where the pointer pressed: one object per press, for a handle that moves by how far it was dragged. */
+    pressCoordinate?: Coordinate
   }) => void>
 
   /**
@@ -380,6 +382,8 @@ export interface OverlayExtraHandle {
   hideWhileDragged?: boolean
   /** Dragging it moves the whole drawing, exactly like dragging its body (a circle's centre). `moveExtraHandle` is not called. */
   movesDrawing?: boolean
+  /** An invisible zone of this radius instead of a drawn handle. Handles listed after it win where they overlap. */
+  zoneRadius?: number
 }
 
 export type OverlayCreate<E = unknown> = ExcludePickPartial<Omit<Overlay<E>, 'currentStep' | 'totalStep' | 'createPointFigures' | 'createXAxisFigures' | 'createYAxisFigures' | 'performEventPressedMove' | 'performEventMoveForDrawing' | 'completeDrawing' | 'createExtraHandles' | 'moveExtraHandle' | 'handleCursor' | 'spansPanes'>, 'name'>

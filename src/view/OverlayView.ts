@@ -483,6 +483,7 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
               if (coordinates.every(c => c !== null)) {
                 overlay.moveExtraHandle?.({
                   overlay,
+                  pressCoordinate: this._pressStart ?? undefined,
                   index: figureIndex - overlay.points.length,
                   coordinate: { x: event.x, y: event.y },
                   coordinates,
@@ -534,7 +535,10 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
               this.getWidget().setForceCursor(null)
             } else {
               // A handle keeps its own cursor (a resize arrow) through the drag.
-              this.getWidget().setForceCursor(figure?.cursor ?? 'pointer')
+              // One whose arrow follows the drawing (an icon being turned) is asked again.
+              const at = extraHandle ? overlay.points.map(p => this._pointToCoordinate(p)) : []
+              const live = at.length > 0 && at.every(c => c !== null) ? overlay.handleCursor?.({ overlay, coordinates: at, index: figureIndex }) : undefined
+              this.getWidget().setForceCursor(live ?? figure?.cursor ?? 'pointer')
             }
           }
           return true
@@ -1228,7 +1232,8 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
   private _extraHandleAt (overlay: OverlayImp, figureIndex: number): Nullable<OverlayExtraHandle> {
     const coordinates = overlay.points.map(p => this._pointToCoordinate(p))
     if (!coordinates.every(c => c !== null)) return null
-    return overlay.createExtraHandles?.({ overlay, coordinates })[figureIndex - overlay.points.length] ?? null
+    const isTouch = this.getWidget().getPane().getChart().getChartStore().isTouchInput()
+    return overlay.createExtraHandles?.({ overlay, coordinates, isTouch })[figureIndex - overlay.points.length] ?? null
   }
 
   /**
@@ -1901,13 +1906,13 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
         }
         // Extra handles follow the points, numbered on from them, so hover and
         // drag treat them exactly like point handles.
-        const extra = overlay.createExtraHandles?.({ overlay, coordinates }) ?? []
+        const extra = overlay.createExtraHandles?.({ overlay, coordinates, isTouch: touchInput }) ?? []
         const handles = [
-          ...coordinates.map(({ x, y }) => ({ x, y, square: false, hideWhileDragged: false })),
-          ...extra.map(({ x, y, square, hideWhileDragged }) => ({ x, y, square: square === true, hideWhileDragged }))
+          ...coordinates.map(({ x, y }) => ({ x, y, square: false, hideWhileDragged: false, zoneRadius: undefined })),
+          ...extra.map(({ x, y, square, hideWhileDragged, zoneRadius }) => ({ x, y, square: square === true, hideWhileDragged, zoneRadius }))
         ]
         const dragged = this._draggedHandle?.overlayId === overlay.id ? this._draggedHandle.index : -1
-        handles.forEach(({ x, y, square, hideWhileDragged }, index) => {
+        handles.forEach(({ x, y, square, hideWhileDragged, zoneRadius }, index) => {
           if (index === dragged && hideWhileDragged === true) return
           // Skip points not in the allow-list (when `needDefaultPointFigure`
           // is a number[] whitelist).
@@ -1929,6 +1934,21 @@ export default class OverlayView<C extends Axis = YAxis> extends View<C> {
           if (touchInput) radius = Math.round(radius * TOUCH_HANDLE_SCALE)
 
           const cursor = overlay.handleCursor?.({ overlay, coordinates, index })
+
+          if (zoneRadius !== undefined) {
+            const attrs = { x, y, r: zoneRadius }
+            const styles = { color: 'transparent' }
+            this.createFigure(
+              { name: 'circle', attrs, styles },
+              this._createFigureEvents(
+                overlay,
+                'point',
+                index,
+                { key: `${OVERLAY_FIGURE_KEY_PREFIX}point_${index}`, type: 'circle', attrs, styles, cursor }
+              ) ?? undefined
+            )?.draw(ctx)
+            return
+          }
 
           if (isTvMode && square) {
             // TV's edge handle: a rounded square the size of the ring.
