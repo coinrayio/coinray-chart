@@ -26,6 +26,9 @@
 import { clone, merge } from '../../common/utils/typeChecks'
 import { glyphFigure } from './emojiGlyph'
 import type { ProOverlayTemplate } from './types'
+import type ChartImp from '../../Chart'
+import type Coordinate from '../../common/Coordinate'
+import type { Overlay, OverlayFigure } from '../../component/Overlay'
 import type DeepPartial from '../../common/DeepPartial'
 
 interface EmojiMarkerProperties {
@@ -68,6 +71,34 @@ const defaultStyle: Required<Omit<EmojiMarkerProperties, 'angle' | 'iconFill'>> 
   textColor: '#2962ff'
 }
 
+const MIN_SIZE = 10
+/** Space between the glyph and its selection box. */
+const BOX_PADDING = 4
+/** Half the box at the smallest sizes, so the corner handles stay apart. */
+const MIN_BOX_HALF = 14
+/** The rotate handle's distance above the box. */
+const ROTATE_STEM = 24
+const ROTATE_HANDLE = 4
+const ROTATE_SNAP = Math.PI / 12
+
+/**
+ * The selection box's corners (clockwise from top left), then the rotate
+ * handle, all turned with the glyph about its point.
+ */
+const boxHandlePositions = (center: Coordinate, size: number, angle: number): Coordinate[] => {
+  const half = Math.max(size / 2 + BOX_PADDING, MIN_BOX_HALF)
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  return [[-half, -half], [half, -half], [half, half], [-half, half], [0, -half - ROTATE_STEM]]
+    .map(([x, y]) => ({ x: center.x + x * cos - y * sin, y: center.y + x * sin + y * cos }))
+}
+
+/** The resize arrow pointing from the centre through a corner, whichever way the box is turned. */
+const resizeCursor = (center: Coordinate, corner: Coordinate): string => {
+  const eighth = Math.round(Math.atan2(corner.y - center.y, corner.x - center.x) / (Math.PI / 4))
+  return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(eighth + 4) % 4]
+}
+
 const emojiMarker = (): ProOverlayTemplate => {
   // Properties are keyed by overlay id — the factory closure used
   // to hold ONE shared object, which meant changing the font size
@@ -84,48 +115,116 @@ const emojiMarker = (): ProOverlayTemplate => {
     return props
   }
 
+  // Each render resolves properties for THIS overlay's id —
+  // extendData wins over stored properties wins over defaults.
+  const resolve = (overlay: Overlay): EmojiMarkerProperties & typeof defaultStyle => {
+    const ext: DeepPartial<EmojiMarkerProperties> | null =
+      (overlay.extendData != null && typeof overlay.extendData === 'object')
+        ? overlay.extendData as DeepPartial<EmojiMarkerProperties>
+        : typeof overlay.extendData === 'string'
+          ? { text: overlay.extendData }
+          : null
+    const props = getProps(overlay.id)
+    return {
+      text: ext?.text ?? props.text ?? defaultStyle.text,
+      textFontSize: ext?.textFontSize ?? props.textFontSize ?? defaultStyle.textFontSize,
+      textColor: ext?.textColor ?? props.textColor ?? defaultStyle.textColor,
+      angle: ext?.angle ?? props.angle,
+      iconFill: ext?.iconFill ?? props.iconFill
+    }
+  }
+
+  const handlesOf = (overlay: Overlay, center: Coordinate): Coordinate[] => {
+    const { textFontSize, angle } = resolve(overlay)
+    return boxHandlePositions(center, textFontSize, angle ?? 0)
+  }
+
   return {
     name: 'emojiMarker',
     totalStep: 2,
-    needDefaultPointFigure: false,
+    // No handle on the point itself (it sits under the glyph), only the box's.
+    needDefaultPointFigure: [],
     needDefaultXAxisFigure: true,
     needDefaultYAxisFigure: true,
 
-    createPointFigures: ({ coordinates, overlay }) => {
+    createPointFigures: ({ chart, coordinates, overlay }) => {
       if (coordinates.length === 0) return []
-
-      // Each render resolves properties for THIS overlay's id —
-      // extendData wins over stored properties wins over defaults.
-      const ext: DeepPartial<EmojiMarkerProperties> | null =
-        (overlay.extendData != null && typeof overlay.extendData === 'object')
-          ? overlay.extendData as DeepPartial<EmojiMarkerProperties>
-          : typeof overlay.extendData === 'string'
-            ? { text: overlay.extendData }
-            : null
-      const props = getProps(overlay.id)
-      const prop = <K extends keyof EmojiMarkerProperties>(key: K): EmojiMarkerProperties[K] => {
-        const e = ext as Record<string, unknown> | null
-        const p = props as Record<string, unknown>
-        const d = defaultStyle as Record<string, unknown>
-        return (e?.[key] ?? p[key] ?? d[key]) as EmojiMarkerProperties[K]
-      }
-
-      const value = prop('text') ?? defaultStyle.text
-      const fontSize = prop('textFontSize') ?? defaultStyle.textFontSize
-      const color = prop('textColor') ?? defaultStyle.textColor
-
-      return [
+      const { text, textFontSize, textColor, angle, iconFill } = resolve(overlay)
+      const figures: OverlayFigure[] = [
         glyphFigure({
           key: 'emoji',
           x: coordinates[0].x,
           y: coordinates[0].y,
-          value,
-          size: fontSize,
-          color,
-          angle: prop('angle'),
-          ...(prop('iconFill') === true ? { iconStyle: 'fill' as const } : {})
+          value: text,
+          size: textFontSize,
+          color: textColor,
+          angle,
+          ...(iconFill === true ? { iconStyle: 'fill' as const } : {})
         })
       ]
+
+      // The box its handles sit on, shown whenever they are.
+      const store = (chart as ChartImp).getChartStore()
+      const hover = store.getHoverOverlayInfo()
+      const click = store.getClickOverlayInfo()
+      if (
+        (hover.overlay?.id === overlay.id && hover.figureType !== 'none') ||
+        (click.overlay?.id === overlay.id && click.figureType !== 'none') ||
+        store.isOverlaySelected(overlay.id)
+      ) {
+        const handles = handlesOf(overlay, coordinates[0])
+        const corners = handles.slice(0, ROTATE_HANDLE)
+        const color = store.getStyles().overlay.point.borderColor
+        const top = { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 }
+        figures.push(
+          {
+            type: 'polygon',
+            attrs: { coordinates: corners },
+            styles: { style: 'stroke', borderColor: color, borderSize: 1 },
+            ignoreEvent: true
+          },
+          {
+            type: 'line',
+            attrs: { coordinates: [top, handles[ROTATE_HANDLE]] },
+            styles: { color, size: 1 },
+            ignoreEvent: true
+          }
+        )
+      }
+      return figures
+    },
+
+    createExtraHandles: ({ overlay, coordinates }) => coordinates.length === 0 ? [] : handlesOf(overlay, coordinates[0]),
+
+    // `index` counts the marker's one point first.
+    handleCursor: ({ overlay, coordinates, index }) => {
+      if (index === 0 || coordinates.length === 0) return undefined
+      if (index - 1 === ROTATE_HANDLE) return 'grab'
+      return resizeCursor(coordinates[0], handlesOf(overlay, coordinates[0])[index - 1])
+    },
+
+    // As on TV the point stays put: a corner sizes the glyph by its distance
+    // from the centre, the handle above the box turns it.
+    moveExtraHandle: ({ overlay, index, coordinate, coordinates, shiftKey }) => {
+      const dx = coordinate.x - coordinates[0].x
+      const dy = coordinate.y - coordinates[0].y
+      const current = resolve(overlay)
+      const ext = typeof overlay.extendData === 'object' ? overlay.extendData as EmojiMarkerProperties | null : null
+      if (index === ROTATE_HANDLE) {
+        const turned = Math.atan2(dx, -dy)
+        const angle = shiftKey === true ? Math.round(turned / ROTATE_SNAP) * ROTATE_SNAP : turned
+        // A new object: the old one can be shared with the saved state.
+        overlay.extendData = { text: current.text, ...ext, angle }
+        return
+      }
+      const half = Math.hypot(dx, dy) / Math.SQRT2
+      const textFontSize = Math.max(MIN_SIZE, Math.round((half - BOX_PADDING) * 2))
+      if (ext?.textFontSize !== undefined) {
+        overlay.extendData = { ...ext, textFontSize }
+      } else {
+        // Where the size control reads and writes it.
+        propertiesById.set(overlay.id, { ...getProps(overlay.id), textFontSize })
+      }
     },
 
     onSelected: ({ overlay }) => {
